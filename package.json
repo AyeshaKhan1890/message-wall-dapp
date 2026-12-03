@@ -17,8 +17,6 @@
     "deploy:sepolia:reset": "npm run deploy:sepolia:reset -w contracts",
     "export": "npm run export -w contracts",
     "export:local": "npm run export:local -w contracts",
-    "election:local": "npm run election:local -w contracts",
-    "election:sepolia": "npm run election:sepolia -w contracts",
     "webhook:query": "npm run webhook:query -w contracts",
     "db:up": "docker compose up -d db",
     "db:migrate": "npm run db:migrate -w backend --",
