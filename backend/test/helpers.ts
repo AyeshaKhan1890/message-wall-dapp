@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { getAddress } from "ethers";
 import { contractInterface, type ChainReader, type RawLog } from "../src/lib/chain.ts";
 import { env } from "../src/config/env.ts";
 import { createDb, type Db } from "../src/lib/db.ts";
@@ -28,6 +29,8 @@ export function encodeLog(name: string, args: unknown[], blockNumber: number, lo
 /** In-memory chain for tests. `logs` is the canonical chain; edit it to simulate a reorg. */
 export class FakeChain implements ChainReader {
   head = 0;
+  contractBalance = 0n;
+  contractOwner = "0x00000000000000000000000000000000000000a1";
   logs: RawLog[] = [];
   admins = new Set<string>();
   async getBlockNumber() {
@@ -38,6 +41,12 @@ export class FakeChain implements ChainReader {
   }
   async getBlockTimestamp(n: number) {
     return 1_800_000_000 + n * 12;
+  }
+  async getContractBalance() {
+    return this.contractBalance;
+  }
+  async getContractOwner() {
+    return getAddress(this.contractOwner);
   }
   async isElectionAdmin(a: string) {
     return this.admins.has(a.toLowerCase());

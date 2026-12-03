@@ -1,214 +1,226 @@
-# 🗳️ Voting DApp — Full-Stack Starter (Hardhat · Express · PostgreSQL · React, all TypeScript)
+# Message Wall DApp
 
-A complete, working decentralized app and the **starting point for your assignment**:
-on-chain elections, a backend that **listens** to the contract's events and stores them in **PostgreSQL**, and a **React** frontend that
-reads everything from the backend while users sign votes with **MetaMask**.
+A small decentralized message board built with Solidity, Hardhat, Express, PostgreSQL, Prisma, React, and TypeScript. Anyone can post a message and optionally tip the contract owner in ETH; connected wallets can like messages, and only the owner can withdraw tips.
 
-> 🙂 **You don't need to understand every line.** The backend contains some real-world machinery (webhook security, a reconciler,
-> reorg handling). It already works, so treat it as a black box at first. Start with **[docs/05-how-it-works.md](../docs/05-how-it-works.md)**
-> (follow one vote through the code), then **[docs/04-build-your-dapp.md](../docs/04-build-your-dapp.md)** to make it your own.
-> Unknown word → **[docs/GLOSSARY.md](../docs/GLOSSARY.md)**.
+## Architecture
 
 ```mermaid
 flowchart LR
-    U([User]) --> FE["React frontend<br/>(Vite, TanStack Query)"]
-    FE -- "HTTP: all reads" --> BE["Express backend<br/>(API + indexer)"]
-    BE <--> DB[("PostgreSQL<br/>(Prisma)")]
-    FE -- "MetaMask signs writes" --> SC["Voting contract<br/>(Sepolia)"]
-    SC -- "events" --> AL["Alchemy webhook"]
-    AL -- "POST /webhooks/alchemy" --> BE
-    BE -- "eth_getLogs (reconciler)" --> SC
+    U([User]) --> FE["React + Vite"]
+    FE -- "Reads: HTTP" --> BE["Express API + event indexer"]
+    BE <--> DB[("PostgreSQL / Prisma")]
+    FE -- "Writes signed by MetaMask" --> SC["MessageWall contract"]
+    SC -- "Events" --> WH["Alchemy webhook"]
+    WH --> BE
+    BE -- "eth_getLogs backfill, confirmation, reorg checks" --> SC
 ```
-**Reads:** React → Express API → PostgreSQL. **Writes:** React → MetaMask signs → contract → event → backend → PostgreSQL.
-The user's wallet signs votes, never the backend. Otherwise the backend could vote for anyone and the blockchain would prove nothing.
 
----
+The frontend reads indexed data through the backend. Posting, liking, and withdrawing are signed in the user's wallet and sent directly to the contract; the backend never submits these transactions. The database is a rebuildable projection of contract events. The Alchemy webhook provides low latency, while the reconciler backfills missed events, confirms them, and removes orphaned unconfirmed events.
 
-## Contents
-1. [What's inside](#1-whats-inside) · 2. [Install](#2-install) · 3A. [Run locally (fast, free)](#3a-run-locally-fast-free--use-this-while-developing) ·
-3B. [Run on Sepolia (the real thing)](#3b-run-on-sepolia-the-real-thing) · 4. [API](#4-api-reference) · 5. [How it stays correct](#5-how-it-stays-correct-optional-reading) ·
-6. [Testing & CI](#6-testing--ci) · 7. [Deploying online](#7-deploying-online-bonus) · 8. [Troubleshooting](#8-troubleshooting)
+## Project layout
 
-## 1. What's inside
-
-| Folder | Stack | What it does |
-|---|---|---|
-| `contracts/` | Hardhat 3 · Solidity · OpenZeppelin | `Voting.sol` (roles, open/allowlist elections, pause, custom errors, events) · 18 tests · deployment · helper scripts |
-| `backend/` | Express 5 · Prisma 7 · PostgreSQL · ethers | Webhook listener · indexer (decode → store) · reconciler · REST API · 12 tests |
-| `frontend/` | React 19 · Vite · React Router · TanStack Query · ethers | Elections list · vote page with live results · admin "New election" · "My votes" |
-| `docker-compose.yml` | PostgreSQL 17 | `npm run db:up` |
-| `.github/workflows/ci.yml` | GitHub Actions | Tests + typecheck + build. Comes with you when you copy `dapp/` into your own repo |
-
-Useful scripts (run them from this `dapp/` folder):
-
-| Command | Does |
+| Path | Purpose |
 |---|---|
-| `npm test` | Contract + backend + frontend tests (backend needs PostgreSQL) |
-| `npm run typecheck` / `npm run build` | Type-check everything / production builds |
-| `npm run chain` · `npm run deploy:local` · `npm run export:local` · `npm run election:local` | Local blockchain workflow (3A) |
-| `npm run deploy:sepolia` · `npm run export` · `npm run election:sepolia` · `npm run webhook:query` | Sepolia workflow (3B) |
-| `npm run deploy:sepolia:reset` | Deploy a **changed** contract again (new address) |
-| `npm run db:up` · `npm run db:migrate` · `npm run db:reset` | Start Docker Postgres · apply migrations · wipe the database (asks no questions!) |
-| `npm run backend` · `npm run frontend` | Start the API (:4000) / the web app (:5173) |
+| `contracts/` | `MessageWall.sol`, Hardhat tests, deployment module, ABI/address export |
+| `backend/` | Express API, Prisma schema/migrations, webhook, event indexer and reconciler |
+| `frontend/` | React app, MetaMask wallet integration, typed API client and transaction UI |
+| `docker-compose.yml` | Local PostgreSQL service |
 
-## 2. Install
-**Prerequisites** ([docs/01-setup.md](../docs/01-setup.md)): Node.js LTS (22.13+), **Git**, VS Code, MetaMask.
-Database: **Docker Desktop** (`npm run db:up`) **or** a free cloud PostgreSQL at **neon.tech**.
-```bash
-cd dapp
-npm install          # installs all three workspaces and generates the Prisma client
-npm run test -w contracts   # ✅ 18 passing
+The contract exposes `post(string) payable`, `like(uint256)`, and `withdraw()`. It emits `MessagePosted`, `MessageLiked`, and `Withdrawn` events. Withdrawal access is enforced by the contract, not just by the UI.
+
+## Technologies
+
+| Layer | Technologies |
+|---|---|
+| Contract | Solidity 0.8.28, Hardhat 3, Ignition |
+| Backend | Node.js, Express 5, TypeScript, PostgreSQL, Prisma 7, ethers |
+| Frontend | React 19, Vite, TypeScript, TanStack Query, ethers, MetaMask |
+
+## Prerequisites
+
+- Node.js 22.13 or newer
+- npm
+- Docker Desktop for local PostgreSQL, or a PostgreSQL database you control
+- MetaMask for wallet interaction
+- For Sepolia: a Sepolia RPC endpoint and a practice wallet funded with SepoliaETH
+
+Install dependencies from the repository root:
+
+```sh
+npm install
 ```
 
----
+## Environment configuration
 
-## 3A. Run locally (fast, free): use this while developing
+Copy the examples, then edit the local copies:
 
-Everything runs on your laptop: a local blockchain (chain id 31337), no test ETH, no Alchemy, no ngrok.
+```powershell
+Copy-Item backend\.env.example backend\.env
+Copy-Item frontend\.env.example frontend\.env
+```
 
-**Terminal 1: local blockchain** (leave it running)
-```bash
+Never commit `.env` files, private keys, RPC credentials, webhook signing keys, or database credentials. `.env.example` files contain placeholders only.
+
+### Backend
+
+Set these values in `backend/.env`:
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string |
+| `RPC_URL` | RPC endpoint for the same network as the exported contract |
+| `CORS_ORIGINS` | Allowed frontend origins; local default is `http://localhost:5173` |
+| `CONFIRMATIONS` | Confirmations required before indexed events are final |
+| `LOG_CHUNK_BLOCKS` | `eth_getLogs` block range; use `10` for Alchemy's free Sepolia tier |
+| `ALCHEMY_WEBHOOK_SIGNING_KEY` | Optional HMAC signing key; leave blank to disable the webhook endpoint |
+| `ALCHEMY_WEBHOOK_ID` | Optional webhook ID restriction |
+
+The backend has no user transaction key. Hardhat deployment credentials are kept in Hardhat's encrypted keystore, not in this file.
+
+### Frontend
+
+`frontend/.env.example` sets `VITE_API_URL=http://localhost:4000`. Change it only when the Express API is hosted elsewhere. The contract address, chain ID, and ABI are generated by the contract export script; do not edit or hardcode them.
+
+## Local development
+
+### 1. Start a local chain and deploy
+
+Terminal 1:
+
+```sh
 npm run chain
 ```
-It prints 20 test accounts with 10,000 ETH each, plus their private keys (public test keys: **local use only**).
 
-**Terminal 2: deploy + data**
-```bash
-npm run deploy:local          # deploy Voting to the local chain (account #0 = admin)
-npm run export:local          # copy ABI + address into backend/ and frontend/
-npm run election:local        # create a demo election (open for 2 hours)
-npm run db:up                 # PostgreSQL in Docker (or use a Neon URL below)
+Terminal 2:
+
+```sh
+npm run deploy:local
+npm run export:local
 ```
-Create `backend/.env` from the example:
-```bash
-cp backend/.env.example backend/.env          # bash / PowerShell
-copy backend\.env.example backend\.env        # Command Prompt
+
+The export step copies the deployed address, chain ID, deployment block, and ABI into the backend and frontend generated files. Repeat deployment and export after restarting the local chain. Use Hardhat's ephemeral development accounts only for local testing.
+
+### 2. Start PostgreSQL and configure the backend
+
+```sh
+npm run db:up
 ```
-and set these lines in `backend/.env`:
-```
-DATABASE_URL="postgresql://voting:voting@localhost:5432/voting"    # or your Neon URL
+
+For the included Docker service, set the local development database URL in `backend/.env`:
+
+```text
+DATABASE_URL="postgresql://voting:voting@localhost:5432/voting"
 RPC_URL="http://127.0.0.1:8545"
 CONFIRMATIONS=0
 LOG_CHUNK_BLOCKS=1000
 ```
-```bash
-npm run db:migrate            # create the tables
-npm run backend               # http://localhost:4000 - log shows "backend started" then "indexer up to date"
+
+Apply the Prisma migrations and start the backend:
+
+```sh
+npm run db:migrate
+npm run backend
 ```
-**Terminal 3: the app**
-```bash
-npm run frontend              # http://localhost:5173
+
+The API listens on `http://localhost:4000`. The reconciler indexes from the exported deployment block and can rebuild the read models from chain events. `/health` checks process liveness; `/ready` checks PostgreSQL and RPC connectivity.
+
+### 3. Start the frontend
+
+In another terminal:
+
+```sh
+npm run frontend
 ```
-In the browser: **Connect wallet** → MetaMask offers to add **"Hardhat Local"** → approve. Then import account **#0**
-(MetaMask → account menu → *Add account / Import account* → paste the private key of Account #0 from terminal 1) to be the admin,
-and import #1, #2… to vote as other people.
 
-> Restarted `npm run chain`? The local chain starts empty. Run `deploy:local`, `export:local`, `election:local` and `npm run db:reset` again,
-> and in MetaMask use *Settings → Advanced → Clear activity tab data* (otherwise MetaMask remembers old nonces).
+Open `http://localhost:5173`, connect MetaMask, and switch to **Hardhat Local** when prompted. Use a local Hardhat development account with test ETH; do not use that account or key on a public network.
 
----
+## Deploy to Sepolia
 
-## 3B. Run on Sepolia (the real thing)
+1. In `contracts/`, configure the RPC URL and practice wallet through Hardhat's encrypted keystore. Enter values interactively; do not paste them into tracked files:
 
-**1. Keys** (from `dapp/contracts`): you need an **Alchemy** RPC URL ([docs/03-alchemy.md](../docs/03-alchemy.md)) and your practice wallet with
-SepoliaETH. The Hardhat keystore is **shared by all your Hardhat projects**: if you already set a key in the session, skip it
-(or add `--force` to replace it).
-```bash
-cd contracts
-npx hardhat keystore set SEPOLIA_RPC_URL        # https://eth-sepolia.g.alchemy.com/v2/<YOUR_KEY>
-npx hardhat keystore set SEPOLIA_PRIVATE_KEY    # practice wallet = election admin
-cd ..
-```
-**2. Deploy + export + an election**
-```bash
-npm run deploy:sepolia        # type y to confirm
-npm run export                # ABI + address + deploy block -> backend & frontend
-npm run election:sepolia      # demo election (open 2 hours)
-```
-Custom election: bash `TITLE="Best use-case?" OPTIONS="A,B,C" HOURS=2 npm run election:sepolia` ·
-PowerShell `$env:TITLE="Best use-case?"; $env:OPTIONS="A,B,C"; $env:HOURS="2"; npm run election:sepolia`.
+   ```sh
+   npx hardhat keystore set SEPOLIA_RPC_URL
+   npx hardhat keystore set SEPOLIA_PRIVATE_KEY
+   ```
 
-**3. Database + backend:** as in 3A, but in `backend/.env` use your **Alchemy** URL for `RPC_URL`, `CONFIRMATIONS=6` and `LOG_CHUNK_BLOCKS=10`
-(Alchemy's free plan allows only 10 blocks per `eth_getLogs` request). Then `npm run db:migrate` and `npm run backend`.
-Check http://localhost:4000/ready → `{"ok":true,"database":true,"rpc":true}`.
+2. From the repository root, deploy and export:
 
-**4. Real-time events: Alchemy webhook (recommended).** Without it, the reconciler still finds every event, ~1–2 minutes later.
-1. Terminal: `ngrok http 4000` → copy the `https://….ngrok-free.app` URL.
-2. `npm run webhook:query` → copy the printed GraphQL query (it filters **your** contract and events).
-3. Alchemy → **Webhooks** → **Create Webhook** → **Custom Webhook** → Ethereum **Sepolia** → URL `https://<ngrok>/webhooks/alchemy` → paste query → **Create**.
-4. Copy the webhook's **Signing key** → `ALCHEMY_WEBHOOK_SIGNING_KEY` in `backend/.env` → restart the backend.
-   Details & screenshots-in-words: [docs/03-alchemy.md §5](../docs/03-alchemy.md).
+   ```sh
+   npm run deploy:sepolia
+   npm run export
+   ```
 
-**5. Frontend:** `npm run frontend` → connect MetaMask (Sepolia) → vote. Your vote appears within seconds as **pending** and becomes
-**final** after `CONFIRMATIONS` blocks.
+   The deployer becomes the contract owner. Use a practice wallet and Sepolia test ETH only.
 
-**Changed the contract?** `npm run deploy:sepolia:reset` → `npm run export` → `npm run db:reset` → new webhook with the new query/key.
+3. Configure `backend/.env` for Sepolia: use the Sepolia RPC URL for `RPC_URL`, set `CONFIRMATIONS=6`, and set `LOG_CHUNK_BLOCKS=10` if using Alchemy's free tier. Start PostgreSQL, then apply migrations and run the backend as in local development.
 
-## 4. API reference
+4. The reconciler works without a webhook, with a delay. For faster indexing, expose the backend with a secure HTTPS tunnel, then run:
 
-| Method & path | Returns |
+   ```sh
+   npm run webhook:query
+   ```
+
+   Create an Alchemy Custom Webhook for Sepolia using the generated query and point it to `/webhooks/alchemy`. Put the webhook signing key in `backend/.env`; optionally set `ALCHEMY_WEBHOOK_ID`. Restart the backend after changing environment values.
+
+5. Run the frontend and connect MetaMask to Sepolia. The UI shows the configured network, transaction status, and indexed message state. The feed refreshes while the indexer catches up.
+
+When redeploying a changed contract, use `npm run deploy:sepolia:reset`, then `npm run export`. Existing indexed data is not automatically migrated to a new deployment; use a separate database or intentionally rebuild its read models for the new contract.
+
+## API
+
+All amounts are wei encoded as decimal strings; message IDs are decimal strings too, so JSON responses do not lose BigInt precision.
+
+| Method and path | Description |
 |---|---|
-| `GET /health` | `{ ok: true }` if the process is up |
-| `GET /ready` | Database + RPC reachable? (`503` if not) |
-| `GET /api/stats` | Counts + indexer status (`lastConfirmedBlock`, `chainHead`, `lagBlocks`) |
-| `GET /api/elections?status=active\|upcoming\|ended\|cancelled&page&pageSize` | Paginated list |
-| `GET /api/elections/:id` | Details, results per option, `pendingVotes` |
-| `GET /api/elections/:id/votes?page&pageSize` | Latest votes with `confirmed` flag |
-| `GET /api/elections/:id/eligibility/:address` | `hasVoted`, `votedOption`, `isRegistered`, `canVote` |
-| `GET /api/accounts/:address` | `isElectionAdmin` (read from the contract) + voting history |
-| `POST /webhooks/alchemy` | Alchemy webhook receiver (only if a signing key is configured) |
+| `GET /health` | Process liveness |
+| `GET /ready` | PostgreSQL and RPC readiness |
+| `GET /api/messages?page=1&pageSize=20` | Newest-first, paginated messages with like counts and confirmation state |
+| `GET /api/messages/:id?page=1&pageSize=20` | Message detail and a paginated list of likers |
+| `GET /api/stats` | Message/like totals, cumulative tips, withdrawal totals/latest withdrawal, live contract balance, owner and indexer sync |
 
-Errors: `400` invalid input (with details) · `401` bad webhook signature · `403` unknown webhook id · `404` not found · `429` too many requests · `500` server error.
+`cumulativeTipsWei` and `withdrawals.cumulativeAmountWei` are historical event totals. `contractBalanceWei` is the current balance fetched from RPC; it is not derived by subtracting event totals. The `contractOwner` value comes from the contract's read-only `owner()` getter.
 
-## 5. How it stays correct (optional reading)
-*Not needed for the assignment: this explains what the infrastructure you're reusing does.*
-1. **The chain is the source of truth; the database is a fast index.** Delete the database and the reconciler rebuilds it from the deploy block.
-2. **Two ways in:** the *webhook* (push, seconds) and the *reconciler* (pull via `eth_getLogs`; fills gaps, confirms after `CONFIRMATIONS` blocks).
-3. **Idempotent:** events are keyed `txHash:logIndex` and webhook deliveries by their id, so processing twice changes nothing (Alchemy retries).
-4. **Reorg-safe:** each `Vote`/`Election`/`Voter` row points to its `ChainEvent` with `ON DELETE CASCADE`. If a reorg removes an event,
-   its rows disappear, and counts are computed with `GROUP BY`, so they can't drift.
-5. **Secure by default:** webhook HMAC on the raw body (constant-time compare), zod validation, helmet, CORS allow-list, rate limiting,
-   env validated at startup, no private keys in backend or frontend, contract roles + emergency pause.
+## Tests and checks
 
-## 6. Testing & CI
-```bash
-npm run test -w contracts   # 18 tests (Solidity incl. fuzz + TypeScript) · coverage: npm run coverage -w contracts
-npm run test -w backend     # 12 tests against PostgreSQL: webhook signature, duplicates, out-of-order, backfill, reorg, validation
-npm run test -w frontend    # error decoding
-npm run typecheck           # all workspaces
+```sh
+npm run test -w contracts
+npm run test -w backend
+npm run test -w frontend
+npm run typecheck
+npm run build
 ```
-Backend tests need PostgreSQL. With Docker (`npm run db:up`) they create their own test database automatically
-(`voting_test_<fingerprint>`; a fresh one whenever your migrations change). **With Neon:** create a separate database (e.g. `test`) in the
-Neon dashboard and set `TEST_DATABASE_URL` to its URL first: bash `TEST_DATABASE_URL="postgresql://..." npm run test -w backend`,
-PowerShell `$env:TEST_DATABASE_URL="postgresql://..."; npm run test -w backend`.
 
-CI (`.github/workflows/ci.yml`) runs everything on every push with a PostgreSQL service.
+Backend tests require PostgreSQL. By default they use a separate migration-fingerprinted test database on local PostgreSQL. If setting `TEST_DATABASE_URL`, point it only at a dedicated disposable test database: the test setup applies migrations and clears its tables between tests. Never use a production or personal data database.
 
-## 7. Deploying online (bonus)
-| Piece | Example (free tiers exist) | Notes |
-|---|---|---|
-| Database | Neon / Supabase | Run `npm run db:deploy -w backend` (applies migrations) on release |
-| Backend | Render / Railway / Fly.io | Docker: run `docker build -f backend/Dockerfile -t dapp-backend .` **from this `dapp/` folder**; set env vars; health check `/ready`; run **one** instance |
-| Frontend | Vercel / Netlify | `npm run build -w frontend`, set `VITE_API_URL`, add the frontend URL to `CORS_ORIGINS` |
-| Webhook | Alchemy | Point it at `https://<your-backend>/webhooks/alchemy` |
+## Limitations
 
-## 8. Troubleshooting
-| Problem | Fix |
+- Messages and likes are permanent contract events; this app has no edit, delete, moderation, or private-message feature.
+- The database may lag behind a confirmed transaction while the webhook or reconciler indexes it.
+- Cumulative tips and cumulative withdrawals are historical totals, not the current contract balance. The stats endpoint reads the current balance separately from RPC.
+- Local Hardhat data disappears when its node is restarted. Redeploy and export again, then re-index from the new deployment block.
+- Sepolia is a public test network. Do not use a wallet or key that holds real funds.
+
+## Troubleshooting
+
+| Symptom | Check |
 |---|---|
-| `No contract address yet` (backend or frontend) | Deploy, then `npm run export` (Sepolia) or `npm run export:local`; restart |
-| `Invalid environment configuration` at backend start | The listed variable is missing/invalid in `backend/.env` |
-| `HHE7: Configuration Variable "SEPOLIA_RPC_URL" not found` | `cd contracts` → `npx hardhat keystore set SEPOLIA_RPC_URL` (your Alchemy URL) |
-| `keystore set` says the key already exists | The keystore is shared by all your Hardhat projects; it's already set. `--force` replaces it |
-| Ignition error after changing the contract (module changed / reconciliation) | `npm run deploy:sepolia:reset`, then `export`, `db:reset`, new webhook |
-| `P1001: Can't reach database server` / empty `DATABASE_URL` | Start Postgres (`npm run db:up`) or fix `DATABASE_URL` in `backend/.env` (Neon needs `?sslmode=require`) |
-| `P2021: table does not exist` | `npm run db:migrate` |
-| `/ready` → `rpc:false` | Wrong `RPC_URL` (Alchemy key? Sepolia enabled?), or `npm run chain` not running in local mode |
-| Backend log stops at "backend started" for a while | The reconciler is catching up on history (10 blocks per request on Alchemy free). It logs "indexer up to date" when done |
-| Webhook returns `401` / `403` | Signing key (`401`) or webhook id (`403`) in `.env` doesn't match that webhook |
-| Webhook returns `400 unexpected payload` | Use the query from `npm run webhook:query` (it selects the fields the backend needs) |
-| Votes stay "pending" | They become final after `CONFIRMATIONS` blocks (~12 s each on Sepolia) |
-| Frontend: "Cannot reach the backend" | Backend not running, wrong `VITE_API_URL`, or origin missing from `CORS_ORIGINS` |
-| MetaMask: "Your wallet doesn't have permission" | Only the deployer (or wallets granted `ELECTION_ADMIN_ROLE`) can create elections |
-| MetaMask "nonce too high" / stuck after restarting the local chain | MetaMask → Settings → Advanced → **Clear activity tab data** |
-| `ENOSPC: System limit for number of file watchers reached` (Linux) | `echo fs.inotify.max_user_watches=524288 \| sudo tee -a /etc/sysctl.conf && sudo sysctl -p` |
-| Windows: `&&` or `VAR=value` errors | You're in PowerShell 5: run commands one per line; use the PowerShell forms given above |
+| Frontend says it cannot reach the backend | Start `npm run backend`, verify `VITE_API_URL`, and allow the frontend origin in `CORS_ORIGINS`. |
+| Backend reports missing contract configuration | Deploy to the intended network and run the matching export command; restart backend and frontend afterward. |
+| `/ready` reports database unavailable | Start PostgreSQL and check `DATABASE_URL`; apply migrations only to the intended development database. |
+| `/ready` reports RPC unavailable or stats are incomplete | Check that `RPC_URL` matches the exported contract's network and that the RPC endpoint is reachable. |
+| Webhook requests are rejected | Verify the endpoint URL, signing key, optional webhook ID, and the query from `npm run webhook:query`. The reconciler can still backfill without a webhook. |
+| A confirmed transaction is not yet in the feed | Wait for the webhook/reconciler to index it; the frontend polls periodically. Check backend logs and `/ready`. |
+| Wallet is on the wrong network | Use the app's network switch prompt; the expected chain comes from the generated contract export. |
+| Contract says a message is too long | The limit is 280 UTF-8 bytes, so some Unicode characters use more than one byte. |
+
+## Useful root commands
+
+| Command | Purpose |
+|---|---|
+| `npm run db:up` | Start local PostgreSQL |
+| `npm run db:migrate` | Apply backend Prisma migrations |
+| `npm run chain` | Start a local Hardhat node |
+| `npm run deploy:local` / `npm run deploy:sepolia` | Deploy the contract |
+| `npm run export:local` / `npm run export` | Generate ABI/address configuration for apps |
+| `npm run backend` | Start Express API and indexer |
+| `npm run frontend` | Start Vite development server |

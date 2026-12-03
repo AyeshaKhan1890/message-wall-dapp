@@ -1,21 +1,25 @@
 import { EXPLORER } from "../config";
+import { short } from "./ConnectButton";
 import type { TxState } from "../hooks/useTransaction";
 
 export function TxStatus({ state }: { state: TxState }) {
-  const link = (hash: string) => (
-    <a href={`${EXPLORER}/tx/${hash}`} target="_blank" rel="noreferrer">
-      view on Etherscan ↗
-    </a>
-  );
+  const link = (hash: string) =>
+    EXPLORER ? (
+      <a href={`${EXPLORER}/tx/${hash}`} target="_blank" rel="noreferrer">
+        View on Etherscan ↗
+      </a>
+    ) : (
+      <code>{short(hash)}</code>
+    );
   switch (state.kind) {
     case "idle":
       return null;
     case "wallet":
-      return <p className="tx muted">Confirm in your wallet…</p>;
+      return <p className="tx muted" role="status">Confirm in your wallet…</p>;
     case "pending":
-      return <p className="tx">⏳ Waiting for the next block (~12 s)… {link(state.hash)}</p>;
+      return <p className="tx" role="status">Transaction pending… {link(state.hash)}</p>;
     case "confirmed":
-      return <p className="tx ok">✔ Confirmed on-chain. {link(state.hash)}</p>;
+      return <p className="tx ok" role="status">Confirmed on-chain. Feed updates may take a few seconds. {link(state.hash)}</p>;
     case "failed":
       return (
         <p className="tx error" role="alert">

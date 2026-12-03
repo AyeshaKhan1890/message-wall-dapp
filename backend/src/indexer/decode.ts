@@ -7,7 +7,10 @@ export type AppEvent =
     }
   | { name: "VotersRegistered"; args: { electionId: number; voters: string[] } }
   | { name: "VoteCast"; args: { electionId: number; voter: string; option: number } }
-  | { name: "ElectionCancelled"; args: { electionId: number } };
+  | { name: "ElectionCancelled"; args: { electionId: number } }
+  | { name: "MessagePosted"; args: { id: string; author: string; message: string; tip: string } }
+  | { name: "MessageLiked"; args: { id: string; liker: string } }
+  | { name: "Withdrawn"; args: { owner: string; amount: string } };
 
 export type DecodedLog = AppEvent & {
   id: string; // `${txHash}:${logIndex}`
@@ -58,6 +61,21 @@ export function decodeLog(log: RawLog, blockTimestamp: number): DecodedLog | nul
       return { ...base, name: "VoteCast", args: { electionId: Number(a.electionId), voter: String(a.voter).toLowerCase(), option: Number(a.option) } };
     case "ElectionCancelled":
       return { ...base, name: "ElectionCancelled", args: { electionId: Number(a.electionId) } };
+    case "MessagePosted":
+      return {
+        ...base,
+        name: "MessagePosted",
+        args: {
+          id: String(a.id),
+          author: String(a.author).toLowerCase(),
+          message: String(a.message),
+          tip: String(a.tip),
+        },
+      };
+    case "MessageLiked":
+      return { ...base, name: "MessageLiked", args: { id: String(a.id), liker: String(a.liker).toLowerCase() } };
+    case "Withdrawn":
+      return { ...base, name: "Withdrawn", args: { owner: String(a.owner).toLowerCase(), amount: String(a.amount) } };
     default:
       return null;
   }

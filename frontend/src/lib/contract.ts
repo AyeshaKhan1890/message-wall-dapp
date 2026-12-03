@@ -9,24 +9,20 @@ export function appContract(signer: Signer) {
 }
 
 const FRIENDLY: Record<string, string> = {
-  AlreadyVoted: "You have already voted in this election.",
-  NotEligible: "Your address is not registered for this election.",
-  ElectionNotActive: "This election is not open for voting right now.",
-  ElectionIsCancelled: "This election was cancelled.",
-  ElectionNotFound: "This election does not exist.",
-  InvalidOption: "That option does not exist.",
-  InvalidTitle: "Title must be 1–120 characters.",
-  InvalidOptions: "Provide 2–10 options, each 1–60 characters.",
-  InvalidTimes: "End time must be after the start time and in the future.",
-  EnforcedPause: "Voting is paused by an administrator.",
-  AccessControlUnauthorizedAccount: "Your wallet doesn't have permission for this action.",
+  EmptyMessage: "Write a message before posting.",
+  MessageTooLong: "Messages must be 280 UTF-8 bytes or fewer.",
+  MessageNotFound: "This message could not be found on-chain.",
+  AlreadyLiked: "You have already liked this message.",
+  NotOwner: "Only the contract owner can withdraw tips.",
+  NothingToWithdraw: "There are no tips available to withdraw.",
+  TransferFailed: "The contract could not complete the withdrawal.",
 };
 
 /** Turn wallet / RPC / contract errors into a sentence a user understands. */
 export function explainError(err: unknown): string {
   const e = err as { code?: string | number; data?: string; info?: { error?: { data?: string; code?: number } }; shortMessage?: string; message?: string };
   if (e.code === "ACTION_REJECTED" || e.code === 4001 || e.info?.error?.code === 4001) return "You rejected the request in your wallet.";
-  if (e.code === "INSUFFICIENT_FUNDS") return "Not enough SepoliaETH to pay for gas. Get some from a faucet.";
+  if (e.code === "INSUFFICIENT_FUNDS") return "Not enough ETH to pay for gas or the selected tip.";
   const data = e.data ?? e.info?.error?.data;
   if (typeof data === "string" && data.startsWith("0x") && data.length >= 10) {
     try {

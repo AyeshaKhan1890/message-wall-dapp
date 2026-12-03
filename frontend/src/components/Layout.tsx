@@ -1,33 +1,36 @@
 import { NavLink, Outlet } from "react-router";
-import { useAccount, useStats } from "../hooks/queries";
 import { useWallet } from "../wallet/WalletProvider";
+import { expectedNetworkName } from "../wallet/network";
 import { ConnectButton } from "./ConnectButton";
 
 export function Layout() {
   const { account, error } = useWallet();
-  const { data: me } = useAccount(account);
-  const { data: stats } = useStats();
   return (
-    <div className="app">
-      <header>
+    <div className="app-shell">
+      <header className="site-header">
         <NavLink to="/" className="brand">
-          🗳️ Voting DApp
+          <span className="brand-mark">MW</span>
+          <span>
+            <strong>Message Wall</strong>
+            <small>Open words, on-chain</small>
+          </span>
         </NavLink>
-        <nav>
-          <NavLink to="/">Elections</NavLink>
-          {account && <NavLink to="/me">My votes</NavLink>}
-          {me?.isElectionAdmin && <NavLink to="/admin/new">New election</NavLink>}
+        <nav className="main-nav" aria-label="Main navigation">
+          <NavLink to="/" end>Wall</NavLink>
         </nav>
-        <ConnectButton />
+        <div className="header-actions">
+          <span className="network-label">{expectedNetworkName()}</span>
+          <ConnectButton />
+        </div>
       </header>
-      {error && <p className="error banner">{error}</p>}
-      <main>
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {!account && <span className="sr-only">Wallet is disconnected</span>}
+      <main className="page-container">
         <Outlet />
       </main>
-      <footer className="muted">
-        {stats
-          ? `${stats.elections} elections · ${stats.votes} votes · ${stats.uniqueVoters} voters · indexed to block ${stats.sync.lastConfirmedBlock}${stats.sync.lagBlocks !== null ? ` (${stats.sync.lagBlocks} behind head)` : ""}`
-          : "connecting to backend…"}
+      <footer className="site-footer">
+        <span>Every post and like is recorded on the blockchain.</span>
+        <span>Reads are indexed for a faster wall.</span>
       </footer>
     </div>
   );

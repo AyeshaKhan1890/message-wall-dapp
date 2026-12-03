@@ -1,6 +1,4 @@
 // Types of the backend API responses (keep in sync with backend/src/api).
-export type ElectionStatus = "upcoming" | "active" | "ended" | "cancelled";
-
 export interface Page<T> {
   page: number;
   pageSize: number;
@@ -8,60 +6,55 @@ export interface Page<T> {
   items: T[];
 }
 
-export interface ElectionSummary {
-  id: number;
-  title: string;
-  optionCount: number;
-  startTime: string;
-  endTime: string;
-  allowlistOnly: boolean;
-  status: ElectionStatus;
-  totalVotes: number;
-}
-
-export interface ElectionDetail {
-  id: number;
-  title: string;
-  creator: string;
-  startTime: string;
-  endTime: string;
-  allowlistOnly: boolean;
-  status: ElectionStatus;
-  registeredVoters: number | null;
-  totalVotes: number;
-  pendingVotes: number;
-  options: { index: number; label: string; votes: number }[];
-  createdTx: string;
-}
-
-export interface VoteItem {
-  voter: string;
-  option: number;
+export interface MessageItem {
+  id: string;
+  author: string;
+  content: string;
+  tipWei: string;
   txHash: string;
   blockNumber: number;
-  castAt: string;
+  blockHash: string;
+  logIndex: number;
+  postedAt: string;
+  confirmed: boolean;
+  likeCount: number;
+}
+
+export interface LikeItem {
+  liker: string;
+  txHash: string;
+  blockNumber: number;
+  blockHash: string;
+  logIndex: number;
+  likedAt: string;
   confirmed: boolean;
 }
 
-export interface Eligibility {
-  electionId: number;
-  address: string;
-  status: ElectionStatus;
-  hasVoted: boolean;
-  votedOption: number | null;
-  isRegistered: boolean;
-  canVote: boolean;
-}
-
-export interface Account {
-  address: string;
-  isElectionAdmin: boolean;
-  votes: { electionId: number; title: string; option: number; optionLabel: string | null; txHash: string; castAt: string; confirmed: boolean }[];
+export interface MessageDetail extends MessageItem {
+  likes: Page<LikeItem>;
 }
 
 export interface Stats {
-  elections: number;
-  votes: number;
-  uniqueVoters: number;
+  totalMessages: number;
+  totalLikes: number;
+  cumulativeTipsWei: string;
+  withdrawals: {
+    count: number;
+    cumulativeAmountWei: string;
+    latest: {
+      owner: string;
+      amountWei: string;
+      txHash: string;
+      blockNumber: number;
+      blockHash: string;
+      logIndex: number;
+      withdrawnAt: string;
+    } | null;
+  };
+  contractBalanceWei: string | null;
+  contractOwner: string | null;
+  balanceInfo: string;
+  chainId: number;
+  contract: string;
   sync: { lastConfirmedBlock: number; chainHead: number | null; lagBlocks: number | null; webhookEnabled: boolean };
 }

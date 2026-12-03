@@ -34,10 +34,13 @@ model ChainEvent {
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
-  election          Election? @relation("ElectionCreatedEvent")
-  cancelledElection Election? @relation("ElectionCancelledEvent")
+  election          Election?   @relation("ElectionCreatedEvent")
+  cancelledElection Election?   @relation("ElectionCancelledEvent")
   vote              Vote?
   voters            Voter[]
+  postedMessage     Message?    @relation("MessagePostedEvent")
+  like              Like?
+  withdrawal        Withdrawal?
 
   @@index([blockNumber])
   @@index([confirmed, blockNumber])
@@ -87,6 +90,56 @@ model Voter {
   event      ChainEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@id([electionId, address])
+}
+
+model Message {
+  id             BigInt     @id // on-chain message ID
+  author         String // lower-case address
+  content        String
+  tip            BigInt // wei
+  txHash         String
+  blockNumber    Int
+  blockHash      String
+  logIndex       Int
+  postedAt       DateTime
+  createdEventId String     @unique
+  createdEvent   ChainEvent @relation("MessagePostedEvent", fields: [createdEventId], references: [id], onDelete: Cascade)
+  likes          Like[]
+
+  @@index([blockNumber, logIndex])
+  @@index([author])
+}
+
+model Like {
+  id          String     @id // = ChainEvent.id
+  event       ChainEvent @relation(fields: [id], references: [id], onDelete: Cascade)
+  messageId   BigInt
+  message     Message    @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  liker       String // lower-case address
+  txHash      String
+  blockNumber Int
+  blockHash   String
+  logIndex    Int
+  likedAt     DateTime
+
+  @@unique([messageId, liker])
+  @@index([messageId, blockNumber])
+  @@index([liker])
+}
+
+model Withdrawal {
+  id          String     @id // = ChainEvent.id
+  event       ChainEvent @relation(fields: [id], references: [id], onDelete: Cascade)
+  owner       String // lower-case address
+  amount      BigInt // wei
+  txHash      String
+  blockNumber Int
+  blockHash   String
+  logIndex    Int
+  withdrawnAt DateTime
+
+  @@index([owner])
+  @@index([blockNumber, logIndex])
 }
 
 model WebhookDelivery {

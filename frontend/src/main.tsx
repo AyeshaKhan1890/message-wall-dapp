@@ -4,10 +4,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
 import { Layout } from "./components/Layout";
 import { isContractConfigured } from "./lib/contract";
-import { CreateElectionPage } from "./pages/CreateElectionPage";
-import { ElectionPage } from "./pages/ElectionPage";
-import { ElectionsPage } from "./pages/ElectionsPage";
-import { MyVotesPage } from "./pages/MyVotesPage";
+import { MessageWallPage } from "./pages/MessageWallPage";
 import { WalletProvider } from "./wallet/WalletProvider";
 import "./styles.css";
 
@@ -21,18 +18,15 @@ createRoot(document.getElementById("root")!).render(
           <BrowserRouter>
             <Routes>
               <Route element={<Layout />}>
-                <Route index element={<ElectionsPage />} />
-                <Route path="elections/:id" element={<ElectionPage />} />
-                <Route path="admin/new" element={<CreateElectionPage />} />
-                <Route path="me" element={<MyVotesPage />} />
+                <Route index element={<MessageWallPage />} />
               </Route>
             </Routes>
           </BrowserRouter>
         </WalletProvider>
       </QueryClientProvider>
     ) : (
-      <main className="app">
-        <h1>🗳️ Voting DApp</h1>
+      <main className="setup-screen">
+        <h1>Message Wall</h1>
         <p className="error">
           No contract address yet. Deploy the contract (<code>npm run deploy:sepolia</code>), run <code>npm run export</code>, then restart the frontend.
         </p>

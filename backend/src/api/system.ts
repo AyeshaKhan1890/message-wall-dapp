@@ -21,17 +21,40 @@ export function systemRouter(db: Db, chain: ChainReader, getLastConfirmedBlock: 
 
   // GET /api/stats -> global numbers + indexer sync status
   r.get("/api/stats", async (_req, res) => {
-    const [elections, votes, voters, lastConfirmedBlock, head] = await Promise.all([
-      db.election.count(),
-      db.vote.count(),
-      db.vote.findMany({ distinct: ["voter"], select: { voter: true } }).then((v) => v.length),
+    const [totalMessages, totalLikes, tips, withdrawalCount, withdrawals, latestWithdrawal, contractBalance, contractOwner, lastConfirmedBlock, head] = await Promise.all([
+      db.message.count(),
+      db.like.count(),
+      db.message.aggregate({ _sum: { tip: true } }),
+      db.withdrawal.count(),
+      db.withdrawal.aggregate({ _sum: { amount: true } }),
+      db.withdrawal.findFirst({ orderBy: [{ blockNumber: "desc" }, { logIndex: "desc" }] }),
+      chain.getContractBalance().catch(() => null),
+      chain.getContractOwner().catch(() => null),
       getLastConfirmedBlock(),
       chain.getBlockNumber().catch(() => null),
     ]);
     res.json({
-      elections,
-      votes,
-      uniqueVoters: voters,
+      totalMessages,
+      totalLikes,
+      cumulativeTipsWei: (tips._sum.tip ?? 0n).toString(),
+      withdrawals: {
+        count: withdrawalCount,
+        cumulativeAmountWei: (withdrawals._sum.amount ?? 0n).toString(),
+        latest: latestWithdrawal
+          ? {
+              owner: latestWithdrawal.owner,
+              amountWei: latestWithdrawal.amount.toString(),
+              txHash: latestWithdrawal.txHash,
+              blockNumber: latestWithdrawal.blockNumber,
+              blockHash: latestWithdrawal.blockHash,
+              logIndex: latestWithdrawal.logIndex,
+              withdrawnAt: latestWithdrawal.withdrawnAt.toISOString(),
+            }
+          : null,
+      },
+      contractBalanceWei: contractBalance?.toString() ?? null,
+      contractOwner,
+      balanceInfo: "contractBalanceWei is the live RPC balance; cumulative values are historical indexed event totals.",
       chainId: env.chainId,
       contract: env.contractAddress,
       sync: { lastConfirmedBlock, chainHead: head, lagBlocks: head === null ? null : head - lastConfirmedBlock, webhookEnabled: env.webhookEnabled },

@@ -87,6 +87,69 @@ async function project(tx: Tx, ev: DecodedLog): Promise<IngestResult> {
       const updated = await tx.election.updateMany({ where: { id: ev.args.electionId }, data: { cancelledEventId: ev.id } });
       return updated.count ? "applied" : defer(ev);
     }
+    case "MessagePosted": {
+      const a = ev.args;
+      const data = {
+        author: a.author,
+        content: a.message,
+        tip: BigInt(a.tip),
+        txHash: ev.txHash,
+        blockNumber: ev.blockNumber,
+        blockHash: ev.blockHash,
+        logIndex: ev.logIndex,
+        postedAt: new Date(ev.blockTimestamp * 1000),
+        createdEventId: ev.id,
+      };
+      await tx.message.upsert({
+        where: { id: BigInt(a.id) },
+        create: { id: BigInt(a.id), ...data },
+        update: data,
+      });
+      return "applied";
+    }
+    case "MessageLiked": {
+      const messageId = BigInt(ev.args.id);
+      if (!(await tx.message.findUnique({ where: { id: messageId } }))) return defer(ev);
+      const clash = await tx.like.findUnique({
+        where: { messageId_liker: { messageId, liker: ev.args.liker } },
+      });
+      if (clash && clash.id !== ev.id) {
+        // A different like for the same author/message can only occur after a reorg.
+        await tx.like.delete({ where: { id: clash.id } });
+      }
+      await tx.like.upsert({
+        where: { id: ev.id },
+        create: {
+          id: ev.id,
+          messageId,
+          liker: ev.args.liker,
+          txHash: ev.txHash,
+          blockNumber: ev.blockNumber,
+          blockHash: ev.blockHash,
+          logIndex: ev.logIndex,
+          likedAt: new Date(ev.blockTimestamp * 1000),
+        },
+        update: {},
+      });
+      return "applied";
+    }
+    case "Withdrawn": {
+      await tx.withdrawal.upsert({
+        where: { id: ev.id },
+        create: {
+          id: ev.id,
+          owner: ev.args.owner,
+          amount: BigInt(ev.args.amount),
+          txHash: ev.txHash,
+          blockNumber: ev.blockNumber,
+          blockHash: ev.blockHash,
+          logIndex: ev.logIndex,
+          withdrawnAt: new Date(ev.blockTimestamp * 1000),
+        },
+        update: {},
+      });
+      return "applied";
+    }
   }
 }
 

@@ -26,7 +26,7 @@ export function useTransaction() {
         const receipt = await tx.wait();
         if (receipt?.status !== 1) throw new Error("Transaction reverted");
         setState({ kind: "confirmed", hash });
-        // The backend sees the event via the Alchemy webhook within seconds; refresh everything.
+        // Refresh immediately; the feed also polls while the indexer catches up.
         await queryClient.invalidateQueries();
         return true;
       } catch (err) {

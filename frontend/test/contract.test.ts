@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import { explainError, contractInterface } from "../src/lib/contract";
 
 describe("explainError", () => {
-  it("decodes our custom errors into friendly messages", () => {
-    const data = contractInterface.encodeErrorResult("AlreadyVoted", ["0x00000000000000000000000000000000000000a1"]);
-    expect(explainError({ data })).toBe("You have already voted in this election.");
+  it("decodes Message Wall custom errors into friendly messages", () => {
+    const data = contractInterface.encodeErrorResult("AlreadyLiked", []);
+    expect(explainError({ data })).toBe("You have already liked this message.");
+    const ownerError = contractInterface.encodeErrorResult("NotOwner", []);
+    expect(explainError({ data: ownerError })).toBe("Only the contract owner can withdraw tips.");
   });
   it("detects a wallet rejection", () => {
     expect(explainError({ code: "ACTION_REJECTED" })).toBe("You rejected the request in your wallet.");

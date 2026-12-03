@@ -1,9 +1,9 @@
-// End-to-end backend tests: Alchemy webhook -> PostgreSQL -> REST API, plus reconciler confirmation and reorg handling.
+// End-to-end tests: Alchemy webhook -> PostgreSQL, plus reconciler backfill, confirmation, and reorg handling.
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
 import { Reconciler } from "../src/indexer/reconciler.ts";
-import { blockHash, db, encodeLog, FakeChain, now, resetDb, txHash, webhookDelivery } from "./helpers.ts";
+import { blockHash, db, encodeLog, FakeChain, resetDb, txHash, webhookDelivery } from "./helpers.ts";
 
 const ALI = "0x00000000000000000000000000000000000000a1";
 const SARA = "0x00000000000000000000000000000000000000b2";
@@ -15,8 +15,12 @@ function setup() {
   return { chain, reconciler, app };
 }
 
-const created = (id: number, block: number, allowlist = false) =>
-  encodeLog("ElectionCreated", [id, ALI, "Best use-case?", ["Remittances", "Land records", "Digital ID"], now() - 60, now() + 3600, allowlist], block);
+const posted = (id: bigint, block: number, author = ALI, message = "A message for the wall", tip = 0n, logIndex = 0) =>
+  encodeLog("MessagePosted", [id, author, message, tip], block, logIndex);
+const liked = (id: bigint, block: number, liker = SARA, logIndex = 0, hash = blockHash(block)) =>
+  encodeLog("MessageLiked", [id, liker], block, logIndex, hash);
+const withdrawn = (owner = ALI, amount = 123n, block = 103, logIndex = 0) =>
+  encodeLog("Withdrawn", [owner, amount], block, logIndex);
 
 async function deliver(app: ReturnType<typeof setup>["app"], id: string, block: number, logs: ReturnType<typeof encodeLog>[], hash?: string) {
   const { body, signature } = webhookDelivery(id, block, logs, hash);
@@ -26,116 +30,110 @@ async function deliver(app: ReturnType<typeof setup>["app"], id: string, block: 
 beforeEach(resetDb);
 afterAll(() => db.$disconnect());
 
-describe("Alchemy webhook ingestion", () => {
-  it("indexes events from a signed delivery and serves them via the API", async () => {
+describe("Message Wall webhook ingestion", () => {
+  it("indexes all contract events with event and chain metadata", async () => {
     const { app } = setup();
-    expect((await deliver(app, "whevt_1", 101, [created(1, 101)])).status).toBe(200);
-    expect((await deliver(app, "whevt_2", 102, [encodeLog("VoteCast", [1, ALI, 2], 102), encodeLog("VoteCast", [1, SARA, 2], 102, 1)])).status).toBe(200);
+    const message = posted(1n, 101, ALI, "First post", 123456789012345678n);
+    const like = liked(1n, 102, SARA);
+    const withdrawal = withdrawn(ALI, 987654321098765432n, 103);
 
-    const list = await request(app).get("/api/elections?status=active");
-    expect(list.body.total).toBe(1);
-    expect(list.body.items[0]).toMatchObject({ id: 1, title: "Best use-case?", status: "active", totalVotes: 2 });
+    expect((await deliver(app, "whevt_post", 101, [message])).status).toBe(200);
+    expect((await deliver(app, "whevt_like", 102, [like])).status).toBe(200);
+    expect((await deliver(app, "whevt_withdrawal", 103, [withdrawal])).status).toBe(200);
 
-    const detail = await request(app).get("/api/elections/1");
-    expect(detail.body.options).toEqual([
-      { index: 0, label: "Remittances", votes: 0 },
-      { index: 1, label: "Land records", votes: 0 },
-      { index: 2, label: "Digital ID", votes: 2 },
-    ]);
-    expect(detail.body.pendingVotes).toBe(2); // not yet confirmed by the reconciler
-
-    const elig = await request(app).get(`/api/elections/1/eligibility/${ALI}`);
-    expect(elig.body).toMatchObject({ hasVoted: true, votedOption: 2, canVote: false });
+    const storedMessage = await db.message.findUnique({ where: { id: 1n } });
+    expect(storedMessage).toMatchObject({
+      author: ALI,
+      content: "First post",
+      tip: 123456789012345678n,
+      txHash: message.transactionHash,
+      blockNumber: 101,
+      blockHash: message.blockHash,
+      logIndex: 0,
+      createdEventId: `${message.transactionHash}:0`,
+    });
+    expect(await db.like.count({ where: { messageId: 1n, liker: SARA } })).toBe(1);
+    expect(await db.withdrawal.findUnique({ where: { id: `${withdrawal.transactionHash}:0` } })).toMatchObject({
+      owner: ALI,
+      amount: 987654321098765432n,
+      txHash: withdrawal.transactionHash,
+      blockNumber: 103,
+    });
+    expect(await db.chainEvent.count()).toBe(3);
   });
 
-  it("rejects forged deliveries", async () => {
+  it("does not duplicate records for a repeated delivery or repeated event log", async () => {
     const { app } = setup();
-    const { body } = webhookDelivery("whevt_x", 101, [created(1, 101)]);
-    const res = await request(app).post("/webhooks/alchemy").set("content-type", "application/json").set("x-alchemy-signature", "00".repeat(32)).send(body);
-    expect(res.status).toBe(401);
-    expect(await db.election.count()).toBe(0);
+    const message = posted(1n, 101);
+    const like = liked(1n, 101, SARA, 1);
+    const logs = [message, like];
+
+    expect((await deliver(app, "whevt_retry", 101, logs)).status).toBe(200);
+    expect((await deliver(app, "whevt_retry", 101, logs)).body).toEqual({ ok: true, duplicate: true });
+    expect((await deliver(app, "whevt_other_delivery", 101, logs)).status).toBe(200);
+
+    expect(await db.webhookDelivery.count()).toBe(2);
+    expect(await db.chainEvent.count()).toBe(2);
+    expect(await db.message.count()).toBe(1);
+    expect(await db.like.count()).toBe(1);
   });
 
-  it("is idempotent: a retried delivery changes nothing", async () => {
+  it("rejects forged deliveries without writing events", async () => {
     const { app } = setup();
-    const logs = [created(1, 101)];
-    await deliver(app, "whevt_1", 101, logs);
-    const again = await deliver(app, "whevt_1", 101, logs);
-    expect(again.body).toEqual({ ok: true, duplicate: true });
-    expect(await db.chainEvent.count()).toBe(1);
+    const body = webhookDelivery("whevt_forged", 101, [posted(1n, 101)]).body;
+    const response = await request(app).post("/webhooks/alchemy").set("content-type", "application/json").set("x-alchemy-signature", "00".repeat(32)).send(body);
+
+    expect(response.status).toBe(401);
+    expect(await db.chainEvent.count()).toBe(0);
   });
 
-  it("defers a vote that arrives before its election, and the reconciler repairs it", async () => {
+  it("defers a like received before its message and the reconciler repairs it", async () => {
     const { app, chain, reconciler } = setup();
-    const election = created(1, 101);
-    const vote = encodeLog("VoteCast", [1, ALI, 0], 102);
-    await deliver(app, "whevt_v", 102, [vote]); // out of order
-    expect(await db.vote.count()).toBe(0);
+    const message = posted(1n, 101);
+    const like = liked(1n, 102);
 
-    chain.logs = [election, vote];
+    await deliver(app, "whevt_early_like", 102, [like]);
+    expect(await db.like.count()).toBe(0);
+
+    chain.logs = [message, like];
     chain.head = 110;
     await reconciler.tick();
-    expect(await db.vote.count()).toBe(1);
+
+    expect(await db.like.count()).toBe(1);
+    expect(await db.chainEvent.count({ where: { confirmed: true } })).toBe(2);
   });
 });
 
-describe("Reconciler", () => {
-  it("backfills history from the deploy block and confirms events", async () => {
-    const { chain, reconciler, app } = setup();
-    chain.logs = [created(1, 101), encodeLog("VoteCast", [1, ALI, 1], 105), encodeLog("VoteCast", [1, SARA, 0], 130)];
-    chain.head = 131; // confirmations = 2 -> safe head 129
-    const r = await reconciler.tick();
-    expect(r).toMatchObject({ from: 100, to: 129 });
-    expect(await db.vote.count()).toBe(1); // block 130 not final yet
+describe("Message Wall reconciler", () => {
+  it("rebuilds messages, likes, and withdrawals from canonical events", async () => {
+    const { chain, reconciler } = setup();
+    chain.logs = [posted(1n, 101), liked(1n, 105, SARA), withdrawn(ALI, 987n, 108)];
+    chain.head = 110;
+
+    const result = await reconciler.tick();
+
+    expect(result).toMatchObject({ from: 100, to: 108, applied: 3, removed: 0 });
+    expect(await db.message.count()).toBe(1);
+    expect(await db.like.count()).toBe(1);
+    expect(await db.withdrawal.count()).toBe(1);
     expect(await db.chainEvent.count({ where: { confirmed: false } })).toBe(0);
-
-    chain.head = 140;
-    await reconciler.tick();
-    const detail = await request(app).get("/api/elections/1");
-    expect(detail.body.totalVotes).toBe(2);
-    expect(detail.body.pendingVotes).toBe(0);
+    expect(await reconciler.tick()).toBeNull();
   });
 
-  it("removes a webhook vote that was reorged out of the canonical chain", async () => {
+  it("removes an orphaned like and its projection after a reorg", async () => {
     const { app, chain, reconciler } = setup();
-    const election = created(1, 101);
-    const orphanVote = encodeLog("VoteCast", [1, ALI, 2], 105, 0, blockHash(105, "f")); // on a fork
-    await deliver(app, "whevt_e", 101, [election]);
-    await deliver(app, "whevt_o", 105, [orphanVote], blockHash(105, "f"));
-    expect((await request(app).get("/api/elections/1")).body.totalVotes).toBe(1);
+    const message = posted(1n, 101);
+    const orphanLike = liked(1n, 105, SARA, 0, blockHash(105, "f"));
+    await deliver(app, "whevt_message", 101, [message]);
+    await deliver(app, "whevt_orphan_like", 105, [orphanLike], blockHash(105, "f"));
+    expect(await db.like.count()).toBe(1);
 
-    chain.logs = [election]; // canonical chain: the vote never happened
+    chain.logs = [message];
     chain.head = 120;
-    const r = await reconciler.tick();
-    expect(r?.removed).toBe(1);
-    expect((await request(app).get("/api/elections/1")).body.totalVotes).toBe(0);
-  });
+    const result = await reconciler.tick();
 
-  it("ignores late webhook retries for blocks already finalized", async () => {
-    const { app, chain, reconciler } = setup();
-    chain.logs = [created(1, 101)];
-    chain.head = 150;
-    await reconciler.tick(); // finalized up to 148
-    await deliver(app, "whevt_late", 120, [encodeLog("VoteCast", [1, ALI, 0], 120, 0, blockHash(120), txHash())]);
-    expect(await db.vote.count()).toBe(0); // reconciler data is authoritative for finalized blocks
-  });
-});
-
-describe("API validation", () => {
-  it("returns 400 for invalid input and 404 for unknown resources", async () => {
-    const { app } = setup();
-    expect((await request(app).get("/api/elections/abc")).status).toBe(400);
-    expect((await request(app).get("/api/elections?pageSize=1000")).status).toBe(400);
-    expect((await request(app).get("/api/elections/1/eligibility/not-an-address")).status).toBe(400);
-    expect((await request(app).get("/api/elections/999")).status).toBe(404);
-    expect((await request(app).get("/api/nope")).status).toBe(404);
-  });
-
-  it("reports admin role from the chain and voting history from the database", async () => {
-    const { app, chain } = setup();
-    chain.admins.add(ALI);
-    await deliver(app, "whevt_1", 101, [created(1, 101), encodeLog("VoteCast", [1, ALI, 1], 101, 1)]);
-    const res = await request(app).get(`/api/accounts/${ALI}`);
-    expect(res.body).toMatchObject({ isElectionAdmin: true, votes: [{ electionId: 1, optionLabel: "Land records", confirmed: false }] });
+    expect(result?.removed).toBe(1);
+    expect(await db.like.count()).toBe(0);
+    expect(await db.chainEvent.count({ where: { confirmed: false } })).toBe(0);
   });
 });

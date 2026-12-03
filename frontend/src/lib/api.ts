@@ -1,6 +1,6 @@
 // Typed client for the Express backend. The frontend never reads the chain for data - the backend is the read layer.
 import { API_URL } from "../config";
-import type { Account, ElectionDetail, ElectionStatus, ElectionSummary, Eligibility, Page, Stats, VoteItem } from "./types";
+import type { MessageDetail, MessageItem, Page, Stats } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -26,11 +26,9 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
 }
 
 export const api = {
-  elections: (status?: ElectionStatus, page = 1, signal?: AbortSignal) =>
-    get<Page<ElectionSummary>>(`/api/elections?page=${page}${status ? `&status=${status}` : ""}`, signal),
-  election: (id: number, signal?: AbortSignal) => get<ElectionDetail>(`/api/elections/${id}`, signal),
-  votes: (id: number, page = 1, signal?: AbortSignal) => get<Page<VoteItem>>(`/api/elections/${id}/votes?page=${page}`, signal),
-  eligibility: (id: number, address: string, signal?: AbortSignal) => get<Eligibility>(`/api/elections/${id}/eligibility/${address}`, signal),
-  account: (address: string, signal?: AbortSignal) => get<Account>(`/api/accounts/${address}`, signal),
+  messages: (page = 1, pageSize = 10, signal?: AbortSignal) =>
+    get<Page<MessageItem>>(`/api/messages?page=${page}&pageSize=${pageSize}`, signal),
+  message: (id: string, page = 1, pageSize = 20, signal?: AbortSignal) =>
+    get<MessageDetail>(`/api/messages/${encodeURIComponent(id)}?page=${page}&pageSize=${pageSize}`, signal),
   stats: (signal?: AbortSignal) => get<Stats>("/api/stats", signal),
 };

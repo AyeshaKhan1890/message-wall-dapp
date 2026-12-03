@@ -1,7 +1,7 @@
 // Wallet state for the whole app: account, network, signer. MetaMask (EIP-1193) only - no private keys in the frontend.
 import { BrowserProvider, type Eip1193Provider, type JsonRpcSigner } from "ethers";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { CHAIN_ID } from "../generated/contract";
+import { CHAIN_HEX, connectWallet, switchToExpectedNetwork } from "./network";
 
 type EthereumProvider = Eip1193Provider & {
   on?: (event: string, handler: (...args: never[]) => void) => void;
@@ -13,8 +13,6 @@ declare global {
     ethereum?: EthereumProvider;
   }
 }
-
-const CHAIN_HEX = "0x" + CHAIN_ID.toString(16);
 
 interface WalletState {
   hasWallet: boolean;
@@ -39,8 +37,13 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   // Restore an already-authorized session silently (no popup) and follow account/network changes.
   useEffect(() => {
     if (!eth) return;
-    void eth.request({ method: "eth_accounts" }).then((a) => setAccount((a as string[])[0]?.toLowerCase()));
-    void eth.request({ method: "eth_chainId" }).then((c) => setChainId(String(c).toLowerCase()));
+    void eth.request({ method: "eth_accounts" }).then((result) => {
+      const accounts = Array.isArray(result) ? result : [];
+      setAccount(typeof accounts[0] === "string" ? accounts[0].toLowerCase() : undefined);
+    }).catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not read wallet accounts."));
+    void eth.request({ method: "eth_chainId" }).then((chain) => setChainId(String(chain).toLowerCase())).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Could not read the wallet network.");
+    });
     const onAccounts = (a: string[]) => setAccount(a[0]?.toLowerCase());
     const onChain = (c: string) => setChainId(c.toLowerCase());
     eth.on?.("accountsChanged", onAccounts);
@@ -54,14 +57,11 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const switchChain = useCallback(async () => {
     if (!eth) return;
     try {
-      await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: CHAIN_HEX }] });
+      await switchToExpectedNetwork(eth);
+      setChainId(CHAIN_HEX);
+      setError(undefined);
     } catch (err) {
-      // 4902 = MetaMask doesn't know this chain. Sepolia is built in; the local Hardhat chain (31337) must be added once.
-      if ((err as { code?: number }).code !== 4902 || (CHAIN_ID as number) !== 31337) throw err;
-      await eth.request({
-        method: "wallet_addEthereumChain",
-        params: [{ chainId: CHAIN_HEX, chainName: "Hardhat Local", rpcUrls: ["http://127.0.0.1:8545"], nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 } }],
-      });
+      setError(err instanceof Error ? err.message : "Could not switch wallet network.");
     }
   }, [eth]);
 
@@ -73,11 +73,12 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setConnecting(true);
     setError(undefined);
     try {
-      const accounts = (await eth.request({ method: "eth_requestAccounts" })) as string[];
-      setAccount(accounts[0]?.toLowerCase());
-      if ((await eth.request({ method: "eth_chainId" })) !== CHAIN_HEX) await switchChain();
+      const wallet = await connectWallet(eth);
+      setAccount(wallet.account);
+      setChainId(wallet.chainId);
+      if (wallet.chainId !== CHAIN_HEX) await switchChain();
     } catch (err) {
-      setError((err as { message?: string }).message ?? "Could not connect");
+      setError(err instanceof Error ? err.message : "Could not connect wallet.");
     } finally {
       setConnecting(false);
     }
